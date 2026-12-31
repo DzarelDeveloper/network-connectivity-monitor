@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Network Connectivity Monitor • Connectivity</title>
+<style>
+*{box-sizing:border-box}
+body{background:#0c121e;color:#eef4fc;margin:auto;max-width:900px;padding:24px;font:16px/1.5 system-ui,sans-serif;--signal:#68e1bd}
+header,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1,h2,h3,p{margin:0}h1{font-size:25px}h2{color:var(--signal);font-size:clamp(19px,4vw,35px);margin:10px 0}
+h3{font-size:17px}small,p,footer{color:#acbdd4}small{letter-spacing:.06em}
+header{margin:12px 0 26px}article,section{border:1px solid #29364b;background:#141f31;border-radius:16px;padding:20px;margin-bottom:15px}
+article{background:linear-gradient(110deg,#1b3047,#131e31);border-left:5px solid var(--signal)}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+strong{display:block;font-size:24px}b,#mode{color:#88d5ff}
+#bars{display:flex;gap:4px;height:35px;margin:12px 0}i{flex:1;border-radius:4px;max-width:24px}
+a,button{cursor:pointer;color:#9adeff;border:1px solid #3a526d;background:#1a2d44;padding:8px 12px;border-radius:8px;text-decoration:none;font:inherit}
+table{width:100%;border-collapse:collapse;font-size:14px;text-align:left}td,th{padding:10px 8px;border-bottom:1px solid #2e4056}
+.scroll{overflow:auto}#notice{color:var(--signal)}footer{font-size:14px}
+@media(max-width:600px){body{padding:14px}.grid{grid-template-columns:1fr 1fr}.grid section:last-child{grid-column:span 2}section,article{padding:14px}.grid section{margin:0}.grid{margin-bottom:12px}}
+</style>
+<header><h1><b>∿</b> Network Connectivity Monitor</h1><small id="mode">STARTING</small></header>
+<article aria-live="polite"><small>CONNECTION STATUS</small><h2 id="status">CHECKING</h2><div class="row"><span id="since"></span><b id="notice"></b></div></article>
+<div class="grid">
+<section><p>Mean RTT</p><strong id="latency">—</strong></section>
+<section><p>Ping loss</p><strong id="loss">—</strong></section>
+<section><p>Gateway</p><strong id="router">—</strong></section>
+</div>
+<section><div class="row"><h3>Recent checks</h3><small>OLDEST → NEWEST</small></div><div id="bars"></div>
+<p>RTT uses the latest replies. Loss covers up to 20 ICMP samples.</p>
+<div class="scroll"><table><thead><tr><th>Destination</th><th>DNS</th><th>HTTPS</th></tr></thead><tbody id="checks"></tbody></table></div>
+<p id="ping"></p></section>
+<section><div class="row"><h3 id="count">Outages</h3><a href="/history.csv" download="network-connectivity-monitor.csv">Export CSV ↓</a></div>
+<div class="scroll"><table><thead><tr><th>Start</th><th>End</th><th>Duration</th><th>Scope</th></tr></thead><tbody id="rows"></tbody></table></div>
+<p id="empty">No outages recorded.</p></section>
+<footer><span id="last"></span><button id="notify">Enable alerts</button></footer>
+<script>
+const el = id => document.getElementById(id)
+const set = (id,v) => el(id).textContent=v
+const stamp = t => new Date(t*1000).toLocaleString()
+const tag = x => x==null?'N/A':x?'OK':'Failed'
+const color = s => s==='CONNECTED'?'#68e1bd':s==='DEGRADED'?'#ffcb7e':'#ff8294'
+function row(id,values){
+  const r=el(id).insertRow()
+  for(const value of values) r.insertCell().textContent=value
+}
+let previous=0
+el('notify').onclick=async()=>{
+  try {set('notify',await Notification.requestPermission())}
+  catch {set('notify','Alerts unavailable')}
+}
+async function poll(){
+  try{
+    const s=await (await fetch('/state')).json()
+    set('mode',s.simulation?'OFFLINE DEMO':'LIVE MONITOR')
+    if(!s.at)return
+    const now=Math.floor(Date.now()/1000)
+    document.body.style.setProperty('--signal',color(s.status))
+    for(const k of ['status','latency','loss'])set(k,s[k])
+    set('router',tag(s.router))
+    set('since',(s.status.endsWith('UNAVAILABLE')?'Downtime · ':'Status · ')+Math.max(0,now-s.since)+' s')
+    set('notice',now-s.event<6?s.alert:'')
+    el('bars').replaceChildren(...s.history.map(h=>{
+      const bar=document.createElement('i')
+      bar.title=h
+      bar.style.background=color(h)
+      return bar
+    }))
+    el('checks').replaceChildren()
+    ;['connectivitycheck.gstatic.com','cp.cloudflare.com'].forEach((name,i)=>row('checks',[name,tag(s.dns[i]),tag(s.http[i])]))
+    set('ping','ICMP   1.1.1.1 · '+tag(s.icmp[0])+'    /    8.8.8.8 · '+tag(s.icmp[1]))
+    el('rows').replaceChildren()
+    set('count','Outages · '+s.count)
+    el('empty').hidden=s.count>0
+    for(const [start,end,duration,status] of s.rows)
+      row('rows',[stamp(start),end?stamp(end):'Ongoing',(end?duration:now-start)+' s',status.split(' ')[0]])
+    set('last','Checked '+stamp(s.at))
+    if(s.event>previous && now-s.event<12 && window.Notification?.permission==='granted'){
+      previous=s.event
+      try {new Notification('Network Connectivity Monitor',{body:s.alert})}catch{set('notify','Alerts unavailable')}
+    }
+  }catch{set('status','MONITOR OFFLINE');set('last','Check the terminal');set('notice','')}
+  finally{setTimeout(poll,1000)}
+}
+poll()
+</script></html>
